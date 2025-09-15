@@ -3,7 +3,8 @@ import hashlib
 import mimetypes
 from absl import logging
 from typing import Dict, Optional, Tuple
-from PIL import Image, ImageOps
+from PIL import Image, ImageOps, ExifTags
+from datetime import datetime
 
 # Initialize mimetypes database
 mimetypes.init()
@@ -222,14 +223,28 @@ def scan_directory(storage_dir: str,
                        current_media_data[sha256_hex].get('file_path') != file_path: # Handle hash collisions or different paths
                         try:
                             last_modified = os.path.getmtime(file_path)
+                            original_creation_date = os.path.getctime(file_path)
                             current_media_data[sha256_hex] = {
                                 'filename': filename,
                                 'last_modified': last_modified,
+                                'original_creation_date': original_creation_date,
                                 'file_path': file_path  # Store full path
                             }
                             logging.debug(f"Added/Updated map for: {filename} (SHA256: {sha256_hex}) at path {file_path}")
                         except OSError as e:
                             logging.error(f"Could not get metadata for new/updated file {file_path}: {e}")
+                        #attempt to replace system creation date with exif creation date
+                        try:
+                            if mime_type and mime_type.startswith('image/'): # Only get original creation date for images
+                                try:
+                                    with Image.open(file_path) as img:
+                                        original_created = img.getexif()[0x9003]
+                                        if original_created:
+                                            current_media_data[sha256_hex]['original_creation_date'] = datetime.strptime(original_created, "%Y:%m:%d %H:%M:%S").timestamp()
+                                except (AttributeError, KeyError, ValueError):
+                                    logging.debug(f"Could not get exif data for {filename}")
+                        except OSError as e:
+                            logging.error(f"Could not get creation date for file {file_path}: {e}")
             else:
                 logging.debug(f"Skipping non-media file: {file_path}")
 

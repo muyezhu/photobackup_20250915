@@ -4,6 +4,8 @@ import shutil
 import tempfile
 import hashlib
 import time
+from PIL import ExifTags
+from datetime import datetime
 
 # Add project root to sys.path to allow direct import of media_server
 import sys
@@ -13,14 +15,17 @@ from media_server import media_scanner
 from PIL import Image
 
 # Helper to create dummy files with specific content and mtime
-def create_dummy_file(dir_path, filename, content="dummy content", mtime=None, image_details=None):
+def create_dummy_file(dir_path, filename, content="dummy content", mtime=None, image_details=None, exif=None):
     filepath = os.path.join(dir_path, filename)
     if image_details: # Create a real (but basic) image file
         try:
             img = Image.new(image_details.get('mode', 'RGB'),
                             image_details.get('size', (100,100)),
                             image_details.get('color', 'blue'))
-            img.save(filepath, image_details.get('format', 'JPEG'))
+            if exif:
+                img.save(filepath, image_details.get('format', 'JPEG'), exif=exif)
+            else:
+                img.save(filepath, image_details.get('format', 'JPEG'))
             # Note: content arg is ignored if image_details is provided, SHA will be of image file
         except Exception as e:
             # Fallback or error if Pillow fails (e.g. format not supported for saving)
@@ -72,12 +77,15 @@ class TestMediaScanner(unittest.TestCase):
             mtime=self.time_img1,
             image_details={'size': (600, 400), 'color': 'red', 'format': 'JPEG'}
         )
+        self.ctime_img1 = time.time()
         self.hash_img1 = calculate_sha256_file(self.file_img1) # SHA of actual image file
 
         self.time_vid1 = time.time() - 2000
         self.file_vid1 = create_dummy_file(self.test_dir, "video1.mp4", self.content_vid1, mtime=self.time_vid1)
+        self.ctime_vid1 = time.time()
 
         self.file_txt1 = create_dummy_file(self.test_dir, "document.txt", "this is a text document")
+        self.ctime_txt1 = time.time()
 
         self.time_img2 = time.time() - 500
         self.file_img2_subdir = create_dummy_file(
@@ -86,6 +94,7 @@ class TestMediaScanner(unittest.TestCase):
             mtime=self.time_img2,
             image_details={'size': (300, 500), 'color': 'green', 'format': 'PNG'}
         )
+        self.ctime_img2 = time.time()
         self.hash_img2 = calculate_sha256_file(self.file_img2_subdir)
 
         self.file_img3_square = create_dummy_file(
@@ -93,10 +102,12 @@ class TestMediaScanner(unittest.TestCase):
             mtime=time.time() - 400,
             image_details={'size': (400,400), 'color': 'blue', 'format': 'JPEG'}
         )
+        self.ctime_img3_square = time.time()
         self.hash_img3_square = calculate_sha256_file(self.file_img3_square)
 
 
         self.file_unknown_ext = create_dummy_file(self.test_dir, "archive.xyz", b"unknown extension")
+        self.ctime_unknown_ext = time.time()
 
     def tearDown(self):
         # Clean up the temporary directory
@@ -346,6 +357,48 @@ class TestMediaScanner(unittest.TestCase):
         # Other files should still be there and have thumbnails
         self.assertIn(self.hash_img1, result)
         self.assertTrue(os.path.exists(os.path.join(self.thumbnail_dir_path, self.hash_img1 + media_scanner.THUMBNAIL_EXTENSION)))
+
+    def test_scan_directory_original_creation_date(self):
+        result = media_scanner.scan_directory(self.test_dir)
+        self.assertIn(self.hash_img1, result)
+        self.assertAlmostEqual(result[self.hash_img1]['original_creation_date'], self.ctime_img1, places=1)
+        self.assertAlmostEqual(result[self.hash_img2]['original_creation_date'], self.ctime_img2, places=1)
+        self.assertAlmostEqual(result[self.hash_img3_square]['original_creation_date'], self.ctime_img3_square, places=1)
+        self.assertAlmostEqual(result[self.hash_vid1]['original_creation_date'], self.ctime_vid1, places=1)
+
+    def test_scan_directory_original_creation_date_with_exif(self):
+        dummy_file = Image.open(self.file_img1)
+        dummy_exif = dummy_file.getexif()
+        dummy_file.close()
+        dummy_exif[0x9003] = "2021:01:01 12:00:00"
+        dummy_exif = dummy_exif.tobytes()
+        self.file_img1 = create_dummy_file(
+            self.test_dir,"image1.jpg",
+            mtime=self.time_img1,
+            image_details={'size': (600, 400), 'color': 'red', 'format': 'JPEG'},
+            exif=dummy_exif)
+        self.ctime_img1 = time.time()
+        self.hash_img1 = calculate_sha256_file(self.file_img1)
+        result = media_scanner.scan_directory(self.test_dir)
+        self.assertIn(self.hash_img1, result)
+        self.assertAlmostEqual(result[self.hash_img1]['original_creation_date'], datetime(2021, 1, 1, 12, 0, 0).timestamp(), places=1)
+
+    def test_scan_directory_original_creation_date_with_corrupt_exif(self):
+        dummy_file = Image.open(self.file_img1)
+        dummy_exif = dummy_file.getexif()
+        dummy_file.close()
+        dummy_exif[0x9003] = "BAD_DATA"
+        dummy_exif = dummy_exif.tobytes()
+        self.file_img1 = create_dummy_file(
+            self.test_dir,"image1.jpg",
+            mtime=self.time_img1,
+            image_details={'size': (600, 400), 'color': 'red', 'format': 'JPEG'},
+            exif=dummy_exif)
+        self.ctime_img1 = time.time()
+        self.hash_img1 = calculate_sha256_file(self.file_img1)
+        result = media_scanner.scan_directory(self.test_dir)
+        self.assertIn(self.hash_img1, result)
+        self.assertAlmostEqual(result[self.hash_img1]['original_creation_date'], self.ctime_img1, places=1)
 
 
 if __name__ == '__main__':
