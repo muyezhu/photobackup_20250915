@@ -38,25 +38,31 @@ def generate_thumbnail(source_image_path: str,
                        sha256_hex: str,
                        target_size: Tuple[int, int] = THUMBNAIL_SIZE) -> Optional[str]:
     """
-    Generates a thumbnail for the given image.
+    Generates a thumbnail for the given image and stores it in a subdirectory
+    based on the first two characters of its SHA256 hash.
 
     Args:
         source_image_path: Path to the original image.
-        thumbnail_dir: Directory where thumbnails are stored.
+        thumbnail_dir: Base directory where thumbnails are stored.
         sha256_hex: SHA256 hash of the original image, used as thumbnail filename.
         target_size: A tuple (width, height) for the thumbnail.
 
     Returns:
-        Path to the generated thumbnail, or None if generation failed.
+        Relative path to the generated thumbnail within the thumbnail_dir,
+        or None if generation failed.
     """
+    # Create a subdirectory based on the first 2 chars of the sha256 hash
+    sub_dir_name = sha256_hex[:2]
+    thumbnail_sub_dir = os.path.join(thumbnail_dir, sub_dir_name)
+    os.makedirs(thumbnail_sub_dir, exist_ok=True)
+
     thumbnail_filename = sha256_hex + THUMBNAIL_EXTENSION
-    thumbnail_path = os.path.join(thumbnail_dir, thumbnail_filename)
+    thumbnail_path = os.path.join(thumbnail_sub_dir, thumbnail_filename)
+    relative_thumbnail_path = os.path.join(sub_dir_name, thumbnail_filename)
 
     if os.path.exists(thumbnail_path):
-        # Could add mtime check here if we want to update existing thumbnails
-        # For now, if it exists, we assume it's correct.
         logging.debug(f"Thumbnail already exists: {thumbnail_path}")
-        return thumbnail_path
+        return relative_thumbnail_path
 
     try:
         with Image.open(source_image_path) as img:
@@ -76,7 +82,7 @@ def generate_thumbnail(source_image_path: str,
 
             final_thumb.save(thumbnail_path, "PNG")
             logging.info(f"Generated thumbnail: {thumbnail_path} for {source_image_path}")
-            return thumbnail_path
+            return relative_thumbnail_path
     except FileNotFoundError:
         logging.error(f"Source image not found for thumbnail generation: {source_image_path}")
         return None
@@ -140,7 +146,8 @@ def scan_directory(storage_dir: str,
                 shas_to_remove.append(sha256_hex)
                 # Delete corresponding thumbnail
                 thumbnail_filename_from_cache = data.get('thumbnail_file')
-                if thumbnail_filename_from_cache: # Only attempt delete if a name exists
+                # The path from cache could be new format (e.g., 'ab/abcdef.png') or old (e.g., 'abcdef.png')
+                if thumbnail_filename_from_cache:
                     thumbnail_to_delete = os.path.join(thumbnail_dir_path, thumbnail_filename_from_cache)
                     if os.path.exists(thumbnail_to_delete):
                         try:
@@ -149,16 +156,28 @@ def scan_directory(storage_dir: str,
                         except OSError as e:
                             logging.error(f"Error deleting thumbnail {thumbnail_to_delete}: {e}")
                 else:
-                    # If thumbnail_file is None or not in cache, construct a default name to check,
-                    # as older cache entries might not have `thumbnail_file`
-                    default_thumbnail_name = f"{sha256_hex}{THUMBNAIL_EXTENSION}"
-                    thumbnail_to_delete = os.path.join(thumbnail_dir_path, default_thumbnail_name)
-                    if os.path.exists(thumbnail_to_delete):
+                    # Fallback for older cache entries that might not have `thumbnail_file`
+                    # Check both old and new possible paths
+                    sub_dir_name = sha256_hex[:2]
+                    thumbnail_filename = f"{sha256_hex}{THUMBNAIL_EXTENSION}"
+                    
+                    # New path
+                    new_path = os.path.join(thumbnail_dir_path, sub_dir_name, thumbnail_filename)
+                    if os.path.exists(new_path):
                         try:
-                            os.remove(thumbnail_to_delete)
-                            logging.info(f"Deleted thumbnail (default name): {thumbnail_to_delete}")
+                            os.remove(new_path)
+                            logging.info(f"Deleted thumbnail (new path structure): {new_path}")
                         except OSError as e:
-                            logging.error(f"Error deleting thumbnail (default name) {thumbnail_to_delete}: {e}")
+                            logging.error(f"Error deleting thumbnail (new path) {new_path}: {e}")
+
+                    # Old path
+                    old_path = os.path.join(thumbnail_dir_path, thumbnail_filename)
+                    if os.path.exists(old_path):
+                        try:
+                            os.remove(old_path)
+                            logging.info(f"Deleted thumbnail (old path structure): {old_path}")
+                        except OSError as e:
+                            logging.error(f"Error deleting thumbnail (old path) {old_path}: {e}")
                 continue
 
             try:
@@ -170,69 +189,102 @@ def scan_directory(storage_dir: str,
                     if new_sha256_hex and new_sha256_hex != sha256_hex:
                         shas_to_remove.append(sha256_hex)
                         logging.debug(f"SHA changed for {data.get('filename', 'unknown')}. Old: {sha256_hex}, New: {new_sha256_hex}. Old entry removed.")
-                        old_thumb_name_from_cache = data.get('thumbnail_file')
-                        if old_thumb_name_from_cache:
-                            old_thumbnail_to_delete = os.path.join(thumbnail_dir_path, old_thumb_name_from_cache)
-                            if os.path.exists(old_thumbnail_to_delete):
+                        old_thumb_path_from_cache = data.get('thumbnail_file')
+                        if old_thumb_path_from_cache:
+                            thumbnail_to_delete = os.path.join(thumbnail_dir_path, old_thumb_path_from_cache)
+                            if os.path.exists(thumbnail_to_delete):
                                 try:
-                                    os.remove(old_thumbnail_to_delete)
-                                    logging.info(f"Deleted old thumbnail: {old_thumbnail_to_delete}")
+                                    os.remove(thumbnail_to_delete)
+                                    logging.info(f"Deleted old thumbnail: {thumbnail_to_delete}")
                                 except OSError as e:
-                                    logging.error(f"Error deleting old thumbnail {old_thumbnail_to_delete}: {e}")
-                        else: # Fallback for older cache entries or if thumbnail_file was None
-                            default_old_thumb_name = f"{sha256_hex}{THUMBNAIL_EXTENSION}"
-                            old_thumbnail_to_delete = os.path.join(thumbnail_dir_path, default_old_thumb_name)
-                            if os.path.exists(old_thumbnail_to_delete):
+                                    logging.error(f"Error deleting old thumbnail {thumbnail_to_delete}: {e}")
+                        else:
+                            # Fallback for older cache entries: check both old and new possible paths
+                            sub_dir_name = sha256_hex[:2]
+                            thumbnail_filename = f"{sha256_hex}{THUMBNAIL_EXTENSION}"
+
+                            new_path = os.path.join(thumbnail_dir_path, sub_dir_name, thumbnail_filename)
+                            if os.path.exists(new_path):
                                 try:
-                                    os.remove(old_thumbnail_to_delete)
-                                    logging.info(f"Deleted old thumbnail (default name): {old_thumbnail_to_delete}")
+                                    os.remove(new_path)
+                                    logging.info(f"Deleted old thumbnail (new path structure): {new_path}")
                                 except OSError as e:
-                                    logging.error(f"Error deleting old thumbnail (default name) {old_thumbnail_to_delete}: {e}")
+                                    logging.error(f"Error deleting old thumbnail (new path) {new_path}: {e}")
+
+                            old_path = os.path.join(thumbnail_dir_path, thumbnail_filename)
+                            if os.path.exists(old_path):
+                                try:
+                                    os.remove(old_path)
+                                    logging.info(f"Deleted old thumbnail (old path structure): {old_path}")
+                                except OSError as e:
+                                    logging.error(f"Error deleting old thumbnail (old path) {old_path}: {e}")
                         # New entry will be added by the walk phase.
                     elif new_sha256_hex == sha256_hex:
                         current_media_data[sha256_hex]['last_modified'] = current_last_modified
                         logging.debug(f"Timestamp updated for {data.get('filename')} (SHA: {sha256_hex})")
                     elif not new_sha256_hex: # Error hashing
                         shas_to_remove.append(sha256_hex)
-                        thumb_name_from_cache = data.get('thumbnail_file')
-                        if thumb_name_from_cache:
-                            thumbnail_to_delete = os.path.join(thumbnail_dir_path, thumb_name_from_cache)
+                        thumb_path_from_cache = data.get('thumbnail_file')
+                        if thumb_path_from_cache:
+                            thumbnail_to_delete = os.path.join(thumbnail_dir_path, thumb_path_from_cache)
                             if os.path.exists(thumbnail_to_delete):
                                 try:
                                     os.remove(thumbnail_to_delete)
                                     logging.info(f"Deleted thumbnail due to hashing error: {thumbnail_to_delete}")
                                 except OSError as e:
                                     logging.error(f"Error deleting thumbnail {thumbnail_to_delete}: {e}")
-                        else: # Fallback
-                            default_thumb_name = f"{sha256_hex}{THUMBNAIL_EXTENSION}"
-                            thumbnail_to_delete = os.path.join(thumbnail_dir_path, default_thumb_name)
-                            if os.path.exists(thumbnail_to_delete):
+                        else:
+                            # Fallback for older cache entries
+                            sub_dir_name = sha256_hex[:2]
+                            thumbnail_filename = f"{sha256_hex}{THUMBNAIL_EXTENSION}"
+
+                            new_path = os.path.join(thumbnail_dir_path, sub_dir_name, thumbnail_filename)
+                            if os.path.exists(new_path):
                                 try:
-                                    os.remove(thumbnail_to_delete)
-                                    logging.info(f"Deleted thumbnail due to hashing error (default name): {thumbnail_to_delete}")
+                                    os.remove(new_path)
+                                    logging.info(f"Deleted thumbnail due to hashing error (new path): {new_path}")
                                 except OSError as e:
-                                    logging.error(f"Error deleting thumbnail (default name) {thumbnail_to_delete}: {e}")
+                                    logging.error(f"Error deleting thumbnail (new path) {new_path}: {e}")
+                            
+                            old_path = os.path.join(thumbnail_dir_path, thumbnail_filename)
+                            if os.path.exists(old_path):
+                                try:
+                                    os.remove(old_path)
+                                    logging.info(f"Deleted thumbnail due to hashing error (old path): {old_path}")
+                                except OSError as e:
+                                    logging.error(f"Error deleting thumbnail (old path) {old_path}: {e}")
             except OSError as e:
                 logging.error(f"Could not get metadata for file {abs_file_path_to_check} during rescan: {e}")
                 shas_to_remove.append(sha256_hex)
-                thumb_name_from_cache = data.get('thumbnail_file')
-                if thumb_name_from_cache:
-                    thumbnail_to_delete = os.path.join(thumbnail_dir_path, thumb_name_from_cache)
+                thumb_path_from_cache = data.get('thumbnail_file')
+                if thumb_path_from_cache:
+                    thumbnail_to_delete = os.path.join(thumbnail_dir_path, thumb_path_from_cache)
                     if os.path.exists(thumbnail_to_delete):
                         try:
                             os.remove(thumbnail_to_delete)
                             logging.info(f"Deleted thumbnail due to metadata error: {thumbnail_to_delete}")
                         except OSError as e_thumb:
                             logging.error(f"Error deleting thumbnail {thumbnail_to_delete}: {e_thumb}")
-                else: # Fallback
-                    default_thumb_name = f"{sha256_hex}{THUMBNAIL_EXTENSION}"
-                    thumbnail_to_delete = os.path.join(thumbnail_dir_path, default_thumb_name)
-                    if os.path.exists(thumbnail_to_delete):
+                else:
+                    # Fallback for older cache entries
+                    sub_dir_name = sha256_hex[:2]
+                    thumbnail_filename = f"{sha256_hex}{THUMBNAIL_EXTENSION}"
+
+                    new_path = os.path.join(thumbnail_dir_path, sub_dir_name, thumbnail_filename)
+                    if os.path.exists(new_path):
                         try:
-                            os.remove(thumbnail_to_delete)
-                            logging.info(f"Deleted thumbnail due to metadata error (default name): {thumbnail_to_delete}")
+                            os.remove(new_path)
+                            logging.info(f"Deleted thumbnail due to metadata error (new path): {new_path}")
                         except OSError as e_thumb:
-                            logging.error(f"Error deleting thumbnail (default name) {thumbnail_to_delete}: {e_thumb}")
+                            logging.error(f"Error deleting thumbnail (new path) {new_path}: {e_thumb}")
+
+                    old_path = os.path.join(thumbnail_dir_path, thumbnail_filename)
+                    if os.path.exists(old_path):
+                        try:
+                            os.remove(old_path)
+                            logging.info(f"Deleted thumbnail due to metadata error (old path): {old_path}")
+                        except OSError as e_thumb:
+                            logging.error(f"Error deleting thumbnail (old path) {old_path}: {e_thumb}")
 
         for sha in shas_to_remove:
             if sha in current_media_data:
@@ -281,12 +333,10 @@ def scan_directory(storage_dir: str,
                 logging.debug(f"Processing media file: {abs_file_path} (relative: {rel_file_path})")
                 sha256_hex = get_file_sha256(abs_file_path)
                 if sha256_hex:
-                    thumbnail_file_name = None
+                    relative_thumb_path = None
                     mime_type, _ = mimetypes.guess_type(abs_file_path)
                     if mime_type and mime_type.startswith('image/'):
-                        thumb_path = generate_thumbnail(abs_file_path, thumbnail_dir_path, sha256_hex)
-                        if thumb_path:
-                            thumbnail_file_name = os.path.basename(thumb_path)
+                        relative_thumb_path = generate_thumbnail(abs_file_path, thumbnail_dir_path, sha256_hex)
 
                     # Logic for adding or updating cache entry
                     existing_entry_for_sha = current_media_data.get(sha256_hex)
@@ -316,7 +366,7 @@ def scan_directory(storage_dir: str,
                                 'file_path': rel_file_path,
                                 'last_modified': last_modified,
                                 'original_creation_date': original_creation_date,
-                                'thumbnail_file': thumbnail_file_name
+                                'thumbnail_file': relative_thumb_path
                             }
                             current_media_data[sha256_hex] = entry_data
                             logging.debug(f"Cache ADDED/UPDATED for SHA: {sha256_hex}, file: {disk_filename}, path: {rel_file_path}")
@@ -334,21 +384,48 @@ def scan_directory(storage_dir: str,
         for sha in current_media_data:
             current_media_data[sha].pop('_abs_file_path_for_check', None)
 
-    # Synchronize .thumbnails directory: remove any orphaned thumbnails
+    # Synchronize .thumbnails directory
     if os.path.exists(thumbnail_dir_path):
-        try:
-            for thumb_filename in os.listdir(thumbnail_dir_path):
-                if thumb_filename.endswith(THUMBNAIL_EXTENSION):
-                    thumb_sha = thumb_filename[:-len(THUMBNAIL_EXTENSION)]
-                    if thumb_sha not in current_media_data:
-                        orphaned_thumb_path = os.path.join(thumbnail_dir_path, thumb_filename)
+        expected_thumbnails = set()
+        for data in current_media_data.values():
+            if data.get('thumbnail_file'):
+                expected_thumbnails.add(data['thumbnail_file'])
+
+        # Walk through the thumbnails directory to find all existing thumbnails
+        for root, _, files in os.walk(thumbnail_dir_path):
+            for filename in files:
+                if filename.endswith(THUMBNAIL_EXTENSION):
+                    # Construct the relative path from the thumbnail_dir_path
+                    full_path = os.path.join(root, filename)
+                    relative_path = os.path.relpath(full_path, thumbnail_dir_path)
+
+                    # On Windows, relpath can return '..' if root is outside thumbnail_dir_path,
+                    # which shouldn't happen here, but as a safeguard:
+                    if ".." in relative_path:
+                        continue
+
+                    # Normalize path separators for comparison
+                    normalized_relative_path = relative_path.replace(os.path.sep, '/')
+
+                    # Check if this thumbnail is expected
+                    if normalized_relative_path not in expected_thumbnails:
                         try:
-                            os.remove(orphaned_thumb_path)
-                            logging.info(f"Removed orphaned thumbnail: {orphaned_thumb_path}")
+                            os.remove(full_path)
+                            logging.info(f"Removed orphaned thumbnail: {full_path}")
                         except OSError as e:
-                            logging.error(f"Error removing orphaned thumbnail {orphaned_thumb_path}: {e}")
-        except OSError as e:
-            logging.error(f"Could not list thumbnail directory for cleanup {thumbnail_dir_path}: {e}")
+                            logging.error(f"Error removing orphaned thumbnail {full_path}: {e}")
+
+        # Clean up empty subdirectories
+        for root, dirs, _ in os.walk(thumbnail_dir_path, topdown=False):
+            # Sort directories to process deeper levels first, although topdown=False helps
+            for d in sorted(dirs, key=lambda p: p.count(os.path.sep), reverse=True):
+                dir_path = os.path.join(root, d)
+                try:
+                    if not os.listdir(dir_path):
+                        os.rmdir(dir_path)
+                        logging.info(f"Removed empty thumbnail subdirectory: {dir_path}")
+                except OSError as e:
+                    logging.error(f"Error removing empty thumbnail subdirectory {dir_path}: {e}")
 
 
     if rescan:
