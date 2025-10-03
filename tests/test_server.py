@@ -552,13 +552,25 @@ class TestImageEndpoints(unittest.TestCase):
         self.assertEqual(get_response.data, img_content_bytes)
         self.assertIn('image/jpeg', get_response.content_type.lower())
 
+        # Query parameter variant should behave the same
+        query_response = self.client.get('/image/sha256', query_string={'sha256': img_sha256})
+        self.assertEqual(query_response.status_code, 200)
+        self.assertEqual(query_response.data, img_content_bytes)
+        self.assertIn('image/jpeg', query_response.content_type.lower())
+
     def test_get_image_unknown_sha(self):
         response = self.client.get('/image/' + 'a'*64) # Valid format, unknown SHA
         self.assertEqual(response.status_code, 404)
 
+        query_response = self.client.get('/image/sha256', query_string={'sha256': 'a'*64})
+        self.assertEqual(query_response.status_code, 404)
+
     def test_get_image_invalid_sha_format(self):
         response = self.client.get('/image/invalidsha123')
         self.assertEqual(response.status_code, 400)
+
+        query_response = self.client.get('/image/sha256', query_string={'sha256': 'invalidsha123'})
+        self.assertEqual(query_response.status_code, 400)
 
     def test_get_image_file_deleted_after_cache(self):
         """Test GET when file is deleted from disk after being cached."""
@@ -580,3 +592,16 @@ class TestImageEndpoints(unittest.TestCase):
 
         get_response = self.client.get(f'/image/{img_sha256}')
         self.assertEqual(get_response.status_code, 404) # send_from_directory should cause NotFound -> 404
+
+        query_response = self.client.get('/image/sha256', query_string={'sha256': img_sha256})
+        self.assertEqual(query_response.status_code, 404)
+
+    def test_get_image_missing_sha_query_parameter(self):
+        """Ensure the query endpoint validates presence of the sha256 parameter."""
+        response = self.client.get('/image/sha256')
+        self.assertEqual(response.status_code, 400)
+
+    def test_get_image_query_rejects_directory_traversal(self):
+        """Invalid hashes that resemble traversal should be rejected."""
+        response = self.client.get('/image/sha256', query_string={'sha256': '../' + 'a'*62})
+        self.assertEqual(response.status_code, 400)

@@ -211,23 +211,42 @@ def put_image(filename):
             "thumbnail_file": thumbnail_file_name_only
         }), 201
 
-@app.route('/image/<string:sha256_hex>', methods=['GET'])
-def get_image(sha256_hex):
-    """Serves an image based on its SHA256 hash."""
-    if not (len(sha256_hex) == 64 and all(c in '0123456789abcdefABCDEF' for c in sha256_hex)):
-        logging.warning(f"Invalid SHA256 format requested for image: {sha256_hex}")
+def _validate_and_normalize_sha256_hex(candidate):
+    """Return a normalized SHA256 hex string if valid, otherwise None."""
+    if not isinstance(candidate, str):
+        return None
+
+    stripped_candidate = candidate.strip()
+    if len(stripped_candidate) != 64:
+        return None
+
+    if not all(c in '0123456789abcdefABCDEF' for c in stripped_candidate):
+        return None
+
+    return stripped_candidate.lower()
+
+
+def _serve_image_from_cache(sha256_hex, *, request_source):
+    """Shared logic for serving an image identified by SHA256."""
+    normalized_sha = _validate_and_normalize_sha256_hex(sha256_hex)
+    if not normalized_sha:
+        logging.warning(
+            f"Invalid SHA256 format requested for image from {request_source}: {sha256_hex}"
+        )
         abort(400, description="Invalid SHA256 format.")
 
     with MEDIA_DATA_LOCK:
-        cached_data = MEDIA_DATA_CACHE.get(sha256_hex)
+        cached_data = MEDIA_DATA_CACHE.get(normalized_sha)
 
     if not cached_data:
-        logging.info(f"Image SHA256 not found in cache: {sha256_hex}")
+        logging.info(f"Image SHA256 not found in cache: {normalized_sha}")
         abort(404, description="Image not found (SHA unknown).")
 
     file_path_relative = cached_data.get('file_path')
     if not file_path_relative:
-        logging.error(f"Cache entry for SHA {sha256_hex} is missing 'file_path'. Cache data: {cached_data}")
+        logging.error(
+            f"Cache entry for SHA {normalized_sha} is missing 'file_path'. Cache data: {cached_data}"
+        )
         abort(500, description="Server error: Image metadata incomplete.")
 
     storage_dir_abs_path = app.config.get('STORAGE_DIR')
@@ -235,30 +254,58 @@ def get_image(sha256_hex):
         logging.error("STORAGE_DIR not configured in the application.")
         abort(500, description="Server configuration error.")
 
-    # send_from_directory expects the directory and then the path *within* that directory.
-    # file_path_relative is already like "uploads/YYYYMMDD/filename.jpg"
-    # So, we pass STORAGE_DIR as the directory and file_path_relative as the filename to send.
-
-    # For added security, ensure the resolved path is still within the storage directory
-    # This check helps prevent potential directory traversal if file_path_relative was crafted maliciously
-    # (though secure_filename and os.path.join should generally be safe).
     full_file_path = os.path.join(storage_dir_abs_path, file_path_relative)
-    if not os.path.normpath(full_file_path).startswith(os.path.normpath(storage_dir_abs_path) + os.sep) and \
-       not os.path.normpath(full_file_path) == os.path.normpath(storage_dir_abs_path): # check if it's the storage_dir itself
-        logging.error(f"Potential directory traversal attempt for SHA {sha256_hex}. Path: {file_path_relative}")
+    storage_dir_abs_norm = os.path.abspath(storage_dir_abs_path)
+    full_file_path_norm = os.path.abspath(full_file_path)
+
+    try:
+        common_path = os.path.commonpath([storage_dir_abs_norm, full_file_path_norm])
+    except ValueError:
+        logging.error(
+            f"Mismatched path types while validating file path for SHA {normalized_sha}: {file_path_relative}"
+        )
+        abort(400, description="Invalid file path.")
+
+    if common_path != storage_dir_abs_norm:
+        logging.error(
+            f"Potential directory traversal attempt for SHA {normalized_sha}. Path: {file_path_relative}"
+        )
         abort(400, description="Invalid file path.")
 
     from werkzeug.exceptions import NotFound # Import for specific exception handling
     try:
-        logging.info(f"Attempting to serve image: {file_path_relative} from {storage_dir_abs_path} for SHA {sha256_hex}")
+        logging.info(
+            f"Attempting to serve image: {file_path_relative} from {storage_dir_abs_path} for SHA {normalized_sha}"
+        )
         return send_from_directory(storage_dir_abs_path, file_path_relative) # mimetype will be inferred
     except NotFound:
-        logging.warning(f"Image file not found via send_from_directory: {file_path_relative} in {storage_dir_abs_path} (SHA: {sha256_hex})")
-        # This could happen if cache is out of sync with filesystem
+        logging.warning(
+            f"Image file not found via send_from_directory: {file_path_relative} in {storage_dir_abs_path} (SHA: {normalized_sha})"
+        )
         abort(404, description="Image file not found on disk.")
     except Exception as e:
-        logging.error(f"Unexpected error serving image {file_path_relative} (SHA: {sha256_hex}): {e}", exc_info=True)
+        logging.error(
+            f"Unexpected error serving image {file_path_relative} (SHA: {normalized_sha}): {e}",
+            exc_info=True
+        )
         abort(500, description="Internal server error while serving image.")
+
+
+@app.route('/image/<string:sha256_hex>', methods=['GET'])
+def get_image(sha256_hex):
+    """Serves an image based on its SHA256 hash using the path component."""
+    return _serve_image_from_cache(sha256_hex, request_source="path parameter")
+
+
+@app.route('/image/sha256', methods=['GET'])
+def get_image_by_sha_query():
+    """Serves an image based on the SHA256 provided as a query parameter."""
+    sha256_hex = request.args.get('sha256', default=None, type=str)
+    if not sha256_hex:
+        logging.warning("Missing 'sha256' query parameter for /image/sha256 endpoint.")
+        abort(400, description="Missing 'sha256' query parameter.")
+
+    return _serve_image_from_cache(sha256_hex, request_source="query parameter")
 
 
 @app.route('/thumbnail/<string:sha256_hex>', methods=['GET'])

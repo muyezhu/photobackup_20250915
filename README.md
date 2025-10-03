@@ -108,3 +108,14 @@ Example response:
         -   `400 Bad Request`: If the `<sha256_hex>` format is invalid.
         -   `404 Not Found`: If no image with the given SHA256 hash is found in the cache, or if the cached file path does not exist on disk.
         -   `500 Internal Server Error`: If there's a server configuration error or other unexpected issue.
+
+-   **GET /image/sha256?sha256=<sha256_hex>**
+    -   **Purpose**: Retrieves an image file based on a SHA256 hash provided as a query parameter. This endpoint mirrors the behavior of `GET /image/<sha256_hex>` but avoids placing the hash within the URL path.
+    -   **Method**: `GET`
+    -   **Query Parameters**:
+        -   `sha256`: The 64-character hexadecimal SHA256 hash of the image to retrieve.
+    -   **Success Response (200 OK)**: Returns the raw image file with the appropriate `Content-Type`.
+    -   **Error Responses**:
+        -   `400 Bad Request`: If the query parameter is missing or the hash format is invalid.
+        -   `404 Not Found`: If the hash is valid but the image is unknown or no longer exists on disk.
+        -   `500 Internal Server Error`: If there's a server configuration error or other unexpected issue.
