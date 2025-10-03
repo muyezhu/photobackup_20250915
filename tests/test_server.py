@@ -580,3 +580,63 @@ class TestImageEndpoints(unittest.TestCase):
 
         get_response = self.client.get(f'/image/{img_sha256}')
         self.assertEqual(get_response.status_code, 404) # send_from_directory should cause NotFound -> 404
+
+    def test_get_image_path_traversal_attempt(self):
+        """Test that path traversal attempts are blocked."""
+        # Create a test image first
+        image_name = "safe_image.jpg"
+        img_data, _, img_sha256 = self._create_dummy_image_bytes("safe_content")
+        
+        put_res = self.client.put(f'/image/{image_name}', data={'file': (img_data, image_name)}, content_type='multipart/form-data')
+        self.assertEqual(put_res.status_code, 201)
+        
+        # Manually inject a malicious path into the cache (simulating a compromised cache)
+        with MEDIA_DATA_LOCK:
+            # Try to inject a path traversal attack
+            MEDIA_DATA_CACHE['malicious_sha'] = {
+                'filename': 'evil.jpg',
+                'file_path': '../../../etc/passwd',  # Attempt to access system file
+                'last_modified': time.time(),
+                'original_filename': 'evil.jpg'
+            }
+        
+        # The server should detect and block this
+        response = self.client.get('/image/malicious_sha')
+        # Should get 400 for invalid SHA format (not 64 hex chars)
+        self.assertEqual(response.status_code, 400)
+        
+        # Try with a valid SHA format but malicious path
+        malicious_sha = 'a' * 64
+        with MEDIA_DATA_LOCK:
+            MEDIA_DATA_CACHE[malicious_sha] = {
+                'filename': 'evil.jpg',
+                'file_path': '../../../etc/passwd',
+                'last_modified': time.time(),
+                'original_filename': 'evil.jpg'
+            }
+        
+        response = self.client.get(f'/image/{malicious_sha}')
+        # Should get 400 for invalid file path (path traversal detected)
+        self.assertEqual(response.status_code, 400)
+
+    def test_get_image_sha256_validation(self):
+        """Test various invalid SHA256 formats are rejected."""
+        # Too short
+        response = self.client.get('/image/abc123')
+        self.assertEqual(response.status_code, 400)
+        
+        # Too long
+        response = self.client.get('/image/' + 'a' * 65)
+        self.assertEqual(response.status_code, 400)
+        
+        # Contains non-hex characters
+        response = self.client.get('/image/' + 'g' * 64)
+        self.assertEqual(response.status_code, 400)
+        
+        # Contains uppercase and lowercase (valid hex)
+        response = self.client.get('/image/' + 'AbCdEf' * 10 + 'abcd')
+        self.assertEqual(response.status_code, 404)  # Valid format but unknown SHA
+        
+        # Mixed case with invalid character
+        response = self.client.get('/image/' + 'a' * 32 + 'X' * 32)
+        self.assertEqual(response.status_code, 400)  # X is not valid hex
