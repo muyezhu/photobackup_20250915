@@ -1,6 +1,7 @@
 import sqlite3
 import os
 import threading
+import math
 from typing import Dict, Optional, List, Any, Tuple
 from absl import logging
 
@@ -445,3 +446,240 @@ def get_all_shas_in_db(db_path: str) -> List[str]:
     except sqlite3.Error as e:
         logging.error(f"Database error retrieving all SHAs: {e}")
         return []
+
+def get_media_files_by_date(db_path: str, target_date: float, use_original_date: bool = True) -> Dict[str, Dict[str, Any]]:
+    """
+    Retrieves media files from the database that were created on a specific date.
+    
+    Args:
+        db_path: The path to the database file.
+        target_date: Unix timestamp representing the target date (will match same calendar day).
+        use_original_date: If True, filter by original_creation_date; if False, filter by last_modified.
+    
+    Returns:
+        A dictionary mapping SHA256 hashes to media file metadata dictionaries.
+    """
+    import datetime
+    conn = get_db_connection(db_path)
+    media_dict = {}
+    
+    # Convert the target timestamp to start and end of day
+    target_dt = datetime.datetime.fromtimestamp(target_date)
+    start_of_day = datetime.datetime(target_dt.year, target_dt.month, target_dt.day)
+    end_of_day = start_of_day + datetime.timedelta(days=1)
+    start_timestamp = start_of_day.timestamp()
+    end_timestamp = end_of_day.timestamp()
+    
+    date_column = "original_creation_date" if use_original_date else "last_modified"
+    
+    try:
+        cursor = conn.cursor()
+        # Handle NULL values in original_creation_date by falling back to last_modified
+        if use_original_date:
+            query = """
+                SELECT * FROM media_files 
+                WHERE (original_creation_date >= ? AND original_creation_date < ?)
+                   OR (original_creation_date IS NULL AND last_modified >= ? AND last_modified < ?)
+                ORDER BY original_creation_date DESC, filename ASC
+            """
+            cursor.execute(query, (start_timestamp, end_timestamp, start_timestamp, end_timestamp))
+        else:
+            query = f"""
+                SELECT * FROM media_files 
+                WHERE {date_column} >= ? AND {date_column} < ?
+                ORDER BY {date_column} DESC, filename ASC
+            """
+            cursor.execute(query, (start_timestamp, end_timestamp))
+            
+        for row in cursor.fetchall():
+            media_dict[row['sha256_hex']] = dict(row)
+        return media_dict
+    except sqlite3.Error as e:
+        logging.error(f"Database error retrieving media files by date: {e}")
+        return {}
+
+def get_media_files_by_date_range(db_path: str, start_date: float, end_date: float, 
+                                  use_original_date: bool = True) -> Dict[str, Dict[str, Any]]:
+    """
+    Retrieves media files from the database within a date range.
+    
+    Args:
+        db_path: The path to the database file.
+        start_date: Unix timestamp representing the start of the date range (inclusive).
+        end_date: Unix timestamp representing the end of the date range (exclusive).
+        use_original_date: If True, filter by original_creation_date; if False, filter by last_modified.
+    
+    Returns:
+        A dictionary mapping SHA256 hashes to media file metadata dictionaries.
+    """
+    conn = get_db_connection(db_path)
+    media_dict = {}
+    
+    date_column = "original_creation_date" if use_original_date else "last_modified"
+    
+    try:
+        cursor = conn.cursor()
+        # Handle NULL values in original_creation_date by falling back to last_modified
+        if use_original_date:
+            query = """
+                SELECT * FROM media_files 
+                WHERE (original_creation_date >= ? AND original_creation_date < ?)
+                   OR (original_creation_date IS NULL AND last_modified >= ? AND last_modified < ?)
+                ORDER BY original_creation_date DESC, filename ASC
+            """
+            cursor.execute(query, (start_date, end_date, start_date, end_date))
+        else:
+            query = f"""
+                SELECT * FROM media_files 
+                WHERE {date_column} >= ? AND {date_column} < ?
+                ORDER BY {date_column} DESC, filename ASC
+            """
+            cursor.execute(query, (start_date, end_date))
+            
+        for row in cursor.fetchall():
+            media_dict[row['sha256_hex']] = dict(row)
+        return media_dict
+    except sqlite3.Error as e:
+        logging.error(f"Database error retrieving media files by date range: {e}")
+        return {}
+
+def get_media_files_by_location(db_path: str, city: Optional[str] = None, 
+                                country: Optional[str] = None, 
+                                latitude: Optional[float] = None, 
+                                longitude: Optional[float] = None,
+                                radius_km: Optional[float] = None) -> Dict[str, Dict[str, Any]]:
+    """
+    Retrieves media files from the database filtered by location criteria.
+    
+    Args:
+        db_path: The path to the database file.
+        city: Optional city name to filter by (case-insensitive).
+        country: Optional country name to filter by (case-insensitive).
+        latitude: Optional latitude for proximity search.
+        longitude: Optional longitude for proximity search.
+        radius_km: Optional radius in kilometers for proximity search (requires lat/lon).
+    
+    Returns:
+        A dictionary mapping SHA256 hashes to media file metadata dictionaries.
+    """
+    conn = get_db_connection(db_path)
+    media_dict = {}
+    
+    try:
+        cursor = conn.cursor()
+        
+        # Build the query based on provided parameters
+        conditions = []
+        params = []
+        
+        if city:
+            conditions.append("LOWER(city) = LOWER(?)")
+            params.append(city)
+            
+        if country:
+            conditions.append("LOWER(country) = LOWER(?)")
+            params.append(country)
+            
+        if latitude is not None and longitude is not None and radius_km is not None:
+            # Use Haversine formula for distance calculation
+            # This is an approximation but good enough for filtering
+            # Earth radius in km
+            earth_radius_km = 6371.0
+            
+            # Convert radius to degrees (rough approximation)
+            # 1 degree latitude ≈ 111 km
+            lat_range = radius_km / 111.0
+            # 1 degree longitude varies by latitude, but we'll use a rough approximation
+            lon_range = radius_km / (111.0 * abs(math.cos(math.radians(latitude))) if latitude != 90 and latitude != -90 else 111.0)
+            
+            # Bounding box filter first (for performance)
+            conditions.append("""
+                (latitude IS NOT NULL AND longitude IS NOT NULL AND
+                 latitude >= ? AND latitude <= ? AND
+                 longitude >= ? AND longitude <= ?)
+            """)
+            params.extend([latitude - lat_range, latitude + lat_range,
+                          longitude - lon_range, longitude + lon_range])
+            
+            # For more accurate filtering, we'll calculate distance in Python
+            # after getting the bounding box results
+            
+        elif latitude is not None or longitude is not None:
+            # If only one coordinate is provided, match exact coordinates
+            if latitude is not None:
+                conditions.append("latitude = ?")
+                params.append(latitude)
+            if longitude is not None:
+                conditions.append("longitude = ?")
+                params.append(longitude)
+        
+        # Build and execute query
+        if conditions:
+            query = f"""
+                SELECT * FROM media_files 
+                WHERE {' AND '.join(conditions)}
+                ORDER BY original_creation_date DESC, filename ASC
+            """
+            cursor.execute(query, params)
+        else:
+            # No location filters specified, return only files with location data
+            query = """
+                SELECT * FROM media_files 
+                WHERE (latitude IS NOT NULL AND longitude IS NOT NULL) 
+                   OR city IS NOT NULL 
+                   OR country IS NOT NULL
+                ORDER BY original_creation_date DESC, filename ASC
+            """
+            cursor.execute(query)
+        
+        # Process results
+        for row in cursor.fetchall():
+            row_dict = dict(row)
+            
+            # If radius search, calculate actual distance and filter
+            if latitude is not None and longitude is not None and radius_km is not None:
+                file_lat = row_dict.get('latitude')
+                file_lon = row_dict.get('longitude')
+                
+                if file_lat is not None and file_lon is not None:
+                    # Calculate distance using Haversine formula
+                    distance = _calculate_distance_km(latitude, longitude, file_lat, file_lon)
+                    if distance <= radius_km:
+                        media_dict[row['sha256_hex']] = row_dict
+            else:
+                media_dict[row['sha256_hex']] = row_dict
+                
+        return media_dict
+    except sqlite3.Error as e:
+        logging.error(f"Database error retrieving media files by location: {e}")
+        return {}
+
+def _calculate_distance_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    """
+    Calculate the distance between two points on Earth using the Haversine formula.
+    
+    Args:
+        lat1, lon1: Coordinates of the first point.
+        lat2, lon2: Coordinates of the second point.
+    
+    Returns:
+        Distance in kilometers.
+    """
+    import math
+    
+    # Earth's radius in kilometers
+    R = 6371.0
+    
+    # Convert to radians
+    lat1_rad = math.radians(lat1)
+    lat2_rad = math.radians(lat2)
+    delta_lat = math.radians(lat2 - lat1)
+    delta_lon = math.radians(lon2 - lon1)
+    
+    # Haversine formula
+    a = math.sin(delta_lat / 2) ** 2 + \
+        math.cos(lat1_rad) * math.cos(lat2_rad) * \
+        math.sin(delta_lon / 2) ** 2
+    c = 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+    
+    return R * c
