@@ -83,6 +83,10 @@ class TestDataFiltering(unittest.TestCase):
         self.assertIn('hash1', results)
         self.assertIn('hash3', results)
 
+        # Test case-insensitivity for city lookup
+        results = db_utils.get_media_files_by_location(self.db_path, 'new york')
+        self.assertEqual(len(results), 2)
+
         # Test for a city with a single file
         results = db_utils.get_media_files_by_location(self.db_path, 'London')
         self.assertEqual(len(results), 1)
@@ -90,6 +94,10 @@ class TestDataFiltering(unittest.TestCase):
 
         # Test for a city with country
         results = db_utils.get_media_files_by_location(self.db_path, 'New York', 'USA')
+        self.assertEqual(len(results), 2)
+
+        # Test case-insensitivity for city and country lookup
+        results = db_utils.get_media_files_by_location(self.db_path, 'new york', 'usa')
         self.assertEqual(len(results), 2)
 
         # Test for a city with wrong country

@@ -240,8 +240,20 @@ class TestServerFlaskWithDB(unittest.TestCase):
         self.assertEqual(len(data), 1)
         self.assertIn(self.img1_sha256, data)
 
+        # Case-insensitive lookup with city and country
+        response = self.client.get('/list/location/testcity/testcountry')
+        self.assertEqual(response.status_code, 200)
+        data = response.json
+        self.assertEqual(len(data), 1)
+        self.assertIn(self.img1_sha256, data)
+
         # Test with city only
         response = self.client.get('/list/location/TestCity')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(response.json), 1)
+
+        # Case-insensitive lookup with city only
+        response = self.client.get('/list/location/testcity')
         self.assertEqual(response.status_code, 200)
         self.assertEqual(len(response.json), 1)
 
