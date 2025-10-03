@@ -181,6 +181,9 @@ class TestMediaScanner(unittest.TestCase):
         result = media_scanner.scan_directory(os.path.join(self.test_dir, "does_not_exist"))
         self.assertEqual(result, {})
 
+    def _thumbnail_full_path(self, sha):
+        return media_scanner.get_thumbnail_absolute_path(self.thumbnail_dir_path, sha)
+
     def _assert_thumbnail_properties(self, thumb_path, original_image_path, expected_sha):
         self.assertTrue(os.path.exists(thumb_path), f"Thumbnail not found at {thumb_path}")
         with Image.open(thumb_path) as thumb_img:
@@ -230,28 +233,28 @@ class TestMediaScanner(unittest.TestCase):
         self.assertIn(self.hash_img1, result)
         self.assertIn('original_creation_date', result[self.hash_img1])
         self.assertAlmostEqual(result[self.hash_img1]['original_creation_date'], os.path.getctime(self.file_img1), places=7)
-        thumb_path_img1 = os.path.join(self.thumbnail_dir_path, self.hash_img1 + media_scanner.THUMBNAIL_EXTENSION)
+        thumb_path_img1 = self._thumbnail_full_path(self.hash_img1)
         self._assert_thumbnail_properties(thumb_path_img1, self.file_img1, self.hash_img1)
 
         # Check square.jpg (no EXIF, should use ctime)
         self.assertIn(self.hash_img3_square, result)
         self.assertIn('original_creation_date', result[self.hash_img3_square])
         self.assertAlmostEqual(result[self.hash_img3_square]['original_creation_date'], os.path.getctime(self.file_img3_square), places=7)
-        thumb_path_img3 = os.path.join(self.thumbnail_dir_path, self.hash_img3_square + media_scanner.THUMBNAIL_EXTENSION)
+        thumb_path_img3 = self._thumbnail_full_path(self.hash_img3_square)
         self._assert_thumbnail_properties(thumb_path_img3, self.file_img3_square, self.hash_img3_square)
 
         # Check video1.mp4 (no EXIF, should use ctime)
         self.assertIn(self.hash_vid1, result)
         self.assertIn('original_creation_date', result[self.hash_vid1])
         self.assertAlmostEqual(result[self.hash_vid1]['original_creation_date'], os.path.getctime(self.file_vid1), places=7)
-        expected_thumb_path_vid1 = os.path.join(self.thumbnail_dir_path, self.hash_vid1 + media_scanner.THUMBNAIL_EXTENSION)
+        expected_thumb_path_vid1 = self._thumbnail_full_path(self.hash_vid1)
         self.assertFalse(os.path.exists(expected_thumb_path_vid1)) # No thumbnail for video
 
         # Check subdir/image2.png (no EXIF, should use ctime)
         self.assertIn(self.hash_img2, result)
         self.assertIn('original_creation_date', result[self.hash_img2])
         self.assertAlmostEqual(result[self.hash_img2]['original_creation_date'], os.path.getctime(self.file_img2_subdir), places=7)
-        thumb_path_img2 = os.path.join(self.thumbnail_dir_path, self.hash_img2 + media_scanner.THUMBNAIL_EXTENSION)
+        thumb_path_img2 = self._thumbnail_full_path(self.hash_img2)
         self._assert_thumbnail_properties(thumb_path_img2, self.file_img2_subdir, self.hash_img2)
 
         # Check image_with_exif.jpg (should use EXIF date)
@@ -270,7 +273,7 @@ class TestMediaScanner(unittest.TestCase):
 
         self.assertAlmostEqual(result[self.hash_img_exif]['original_creation_date'], self.exif_timestamp, places=7,
                                msg=f"EXIF original date mismatch. Expected {self.exif_timestamp}, got {result[self.hash_img_exif]['original_creation_date']}")
-        thumb_path_img_exif = os.path.join(self.thumbnail_dir_path, self.hash_img_exif + media_scanner.THUMBNAIL_EXTENSION)
+        thumb_path_img_exif = self._thumbnail_full_path(self.hash_img_exif)
         self._assert_thumbnail_properties(thumb_path_img_exif, self.file_img_exif, self.hash_img_exif)
 
 
@@ -280,7 +283,7 @@ class TestMediaScanner(unittest.TestCase):
 
     def test_rescan_no_changes(self):
         initial_scan = media_scanner.scan_directory(self.test_dir)
-        thumb_path_img1 = os.path.join(self.thumbnail_dir_path, self.hash_img1 + media_scanner.THUMBNAIL_EXTENSION)
+        thumb_path_img1 = self._thumbnail_full_path(self.hash_img1)
         self.assertTrue(os.path.exists(thumb_path_img1))
 
         rescan_result = media_scanner.scan_directory(self.test_dir, existing_data=initial_scan, rescan=True)
@@ -299,13 +302,13 @@ class TestMediaScanner(unittest.TestCase):
         rescan_result = media_scanner.scan_directory(self.test_dir, existing_data=initial_scan, rescan=True)
         self.assertEqual(len(rescan_result), len(initial_scan) + 1)
         self.assertIn(new_img_hash, rescan_result)
-        new_thumb_path = os.path.join(self.thumbnail_dir_path, new_img_hash + media_scanner.THUMBNAIL_EXTENSION)
+        new_thumb_path = self._thumbnail_full_path(new_img_hash)
         self._assert_thumbnail_properties(new_thumb_path, new_img_path, new_img_hash)
 
 
     def test_rescan_remove_image_file(self):
         initial_scan = media_scanner.scan_directory(self.test_dir)
-        thumb_path_img1 = os.path.join(self.thumbnail_dir_path, self.hash_img1 + media_scanner.THUMBNAIL_EXTENSION)
+        thumb_path_img1 = self._thumbnail_full_path(self.hash_img1)
         self.assertTrue(os.path.exists(thumb_path_img1))
 
         os.remove(self.file_img1)
@@ -317,7 +320,7 @@ class TestMediaScanner(unittest.TestCase):
 
     def test_rescan_modify_image_content_sha_changes(self):
         initial_scan = media_scanner.scan_directory(self.test_dir)
-        old_thumb_path_img1 = os.path.join(self.thumbnail_dir_path, self.hash_img1 + media_scanner.THUMBNAIL_EXTENSION)
+        old_thumb_path_img1 = self._thumbnail_full_path(self.hash_img1)
         self.assertTrue(os.path.exists(old_thumb_path_img1))
 
         # Overwrite self.file_img1 with new content/image
@@ -336,13 +339,13 @@ class TestMediaScanner(unittest.TestCase):
         self.assertFalse(os.path.exists(old_thumb_path_img1)) # Old thumbnail deleted
 
         self.assertIn(new_hash_img1, rescan_result) # New SHA added
-        new_thumb_path_img1 = os.path.join(self.thumbnail_dir_path, new_hash_img1 + media_scanner.THUMBNAIL_EXTENSION)
+        new_thumb_path_img1 = self._thumbnail_full_path(new_hash_img1)
         self._assert_thumbnail_properties(new_thumb_path_img1, self.file_img1, new_hash_img1) # Check new thumbnail
 
 
     def test_rescan_modify_image_mtime_only_no_thumbnail_regen(self):
         initial_scan = media_scanner.scan_directory(self.test_dir)
-        thumb_path = os.path.join(self.thumbnail_dir_path, self.hash_img1 + media_scanner.THUMBNAIL_EXTENSION)
+        thumb_path = self._thumbnail_full_path(self.hash_img1)
         self.assertTrue(os.path.exists(thumb_path))
         thumb_mtime_before = os.path.getmtime(thumb_path)
 
@@ -364,11 +367,13 @@ class TestMediaScanner(unittest.TestCase):
 
     def test_thumbnail_cleanup_orphaned_and_non_image_in_thumbnails_dir(self):
         media_scanner.scan_directory(self.test_dir) # Initial scan to create .thumbnails and valid thumbs
-        thumb_img1_path = os.path.join(self.thumbnail_dir_path, self.hash_img1 + media_scanner.THUMBNAIL_EXTENSION)
+        thumb_img1_path = self._thumbnail_full_path(self.hash_img1)
         self.assertTrue(os.path.exists(thumb_img1_path))
 
         # Create orphaned thumbnail
-        orphaned_thumb_path = os.path.join(self.thumbnail_dir_path, "orphaned_sha123" + media_scanner.THUMBNAIL_EXTENSION)
+        orphan_sha = "orphaned_sha123"
+        orphaned_thumb_path = os.path.join(self.thumbnail_dir_path, media_scanner.get_thumbnail_relative_path(orphan_sha))
+        os.makedirs(os.path.dirname(orphaned_thumb_path), exist_ok=True)
         Image.new('RGB', (10,10), color='pink').save(orphaned_thumb_path, 'PNG') # Dummy PNG
         self.assertTrue(os.path.exists(orphaned_thumb_path))
 
@@ -389,7 +394,7 @@ class TestMediaScanner(unittest.TestCase):
         # but an explicit check can be here too.
         result = media_scanner.scan_directory(self.test_dir)
         self.assertIn(self.hash_img2, result) # img2 is in self.subdir
-        thumb_path_img2 = os.path.join(self.thumbnail_dir_path, self.hash_img2 + media_scanner.THUMBNAIL_EXTENSION)
+        thumb_path_img2 = self._thumbnail_full_path(self.hash_img2)
         self._assert_thumbnail_properties(thumb_path_img2, self.file_img2_subdir, self.hash_img2)
 
     def test_scan_directory_permissions_error_on_metadata(self):
@@ -416,13 +421,13 @@ class TestMediaScanner(unittest.TestCase):
         media_scanner.os.path.getmtime = original_os_path_getmtime # Restore
 
         self.assertNotIn(hash_tricky, result, "File with simulated getmtime error should be skipped.")
-        thumb_tricky_path = os.path.join(self.thumbnail_dir_path, hash_tricky + media_scanner.THUMBNAIL_EXTENSION)
+        thumb_tricky_path = self._thumbnail_full_path(hash_tricky)
         self.assertFalse(os.path.exists(thumb_tricky_path),
                          "Thumbnail for file with getmtime error should not exist or be cleaned up if error happens during rescan logic for it.")
 
         # Other files should still be there and have thumbnails
         self.assertIn(self.hash_img1, result)
-        self.assertTrue(os.path.exists(os.path.join(self.thumbnail_dir_path, self.hash_img1 + media_scanner.THUMBNAIL_EXTENSION)))
+        self.assertTrue(os.path.exists(self._thumbnail_full_path(self.hash_img1)))
 
 
 if __name__ == '__main__':

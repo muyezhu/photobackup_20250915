@@ -332,7 +332,6 @@ def get_thumbnail(sha256_hex):
         logging.warning(f"Invalid SHA256 format requested: {sha256_hex}")
         abort(400, description="Invalid SHA256 format.")
 
-    thumbnail_filename = f"{sha256_hex}{media_scanner.THUMBNAIL_EXTENSION}"
     thumbnail_dir_abs_path = app.config.get('THUMBNAIL_DIR')
 
     if not thumbnail_dir_abs_path:
@@ -349,14 +348,25 @@ def get_thumbnail(sha256_hex):
     # Import Werkzeug's NotFound exception
     from werkzeug.exceptions import NotFound
 
+    thumbnail_rel_path = media_scanner.get_thumbnail_relative_path(sha256_hex)
+
     try:
-        logging.info(f"Attempting to serve thumbnail: {thumbnail_filename} from {thumbnail_dir_abs_path}")
-        return send_from_directory(thumbnail_dir_abs_path, thumbnail_filename, mimetype='image/png')
+        logging.info(f"Attempting to serve thumbnail: {thumbnail_rel_path} from {thumbnail_dir_abs_path}")
+        return send_from_directory(thumbnail_dir_abs_path, thumbnail_rel_path, mimetype='image/png')
     except NotFound: # Specifically catch Werkzeug's NotFound
-        logging.info(f"Thumbnail not found via send_from_directory: {thumbnail_filename} in {thumbnail_dir_abs_path}")
-        abort(404, description="Thumbnail not found.")
+        legacy_filename = f"{sha256_hex}{media_scanner.THUMBNAIL_EXTENSION}"
+        logging.info(
+            f"Thumbnail not found at {thumbnail_rel_path}. Attempting legacy location {legacy_filename} in {thumbnail_dir_abs_path}"
+        )
+        try:
+            return send_from_directory(thumbnail_dir_abs_path, legacy_filename, mimetype='image/png')
+        except NotFound:
+            logging.info(
+                f"Thumbnail not found via send_from_directory in either new or legacy location for {sha256_hex}"
+            )
+            abort(404, description="Thumbnail not found.")
     except Exception as e: # Catch any other unexpected errors
-        logging.error(f"Unexpected error serving thumbnail {thumbnail_filename}: {e}", exc_info=True)
+        logging.error(f"Unexpected error serving thumbnail {thumbnail_rel_path}: {e}", exc_info=True)
         abort(500, description="Internal server error while serving thumbnail.")
 
 

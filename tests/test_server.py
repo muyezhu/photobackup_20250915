@@ -157,7 +157,10 @@ class TestServerFlaskIntegration(unittest.TestCase):
         """Test successfully retrieving an existing thumbnail."""
         self.assertIsNotNone(self.img1_sha256, "Test setup error: img1_sha256 not set.")
         # Ensure the thumbnail file actually exists where it should be
-        thumb_path = os.path.join(flask_app.config['THUMBNAIL_DIR'], f"{self.img1_sha256}{media_scanner.THUMBNAIL_EXTENSION}")
+        thumb_path = os.path.join(
+            flask_app.config['THUMBNAIL_DIR'],
+            media_scanner.get_thumbnail_relative_path(self.img1_sha256)
+        )
         self.assertTrue(os.path.exists(thumb_path), f"Thumbnail file {thumb_path} does not exist. Scan/generation issue?")
 
         response = self.client.get(f'/thumbnail/{self.img1_sha256}')
@@ -169,7 +172,10 @@ class TestServerFlaskIntegration(unittest.TestCase):
         """Test 404 for a media type that doesn't generate thumbnails (e.g., video)."""
         self.assertIsNotNone(self.vid1_sha256, "Test setup error: vid1_sha256 not set.")
         # Ensure the thumbnail file does NOT exist for the video
-        thumb_path = os.path.join(flask_app.config['THUMBNAIL_DIR'], f"{self.vid1_sha256}{media_scanner.THUMBNAIL_EXTENSION}")
+        thumb_path = os.path.join(
+            flask_app.config['THUMBNAIL_DIR'],
+            media_scanner.get_thumbnail_relative_path(self.vid1_sha256)
+        )
         self.assertFalse(os.path.exists(thumb_path), f"Thumbnail file {thumb_path} should not exist for a video.")
 
         response = self.client.get(f'/thumbnail/{self.vid1_sha256}')
@@ -453,7 +459,10 @@ class TestImageEndpoints(unittest.TestCase):
             self.assertIsNotNone(cache_entry['thumbnail_file'])
 
         # Verify thumbnail generated
-        expected_thumbnail_path = os.path.join(flask_app.config['THUMBNAIL_DIR'], f"{img_sha256}.png")
+        expected_thumbnail_path = os.path.join(
+            flask_app.config['THUMBNAIL_DIR'],
+            media_scanner.get_thumbnail_relative_path(img_sha256)
+        )
         self.assertTrue(os.path.exists(expected_thumbnail_path))
 
     def test_put_image_filename_collision(self):

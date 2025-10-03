@@ -73,7 +73,7 @@ Example response:
         -   If an image with the same SHA256 hash already exists in the system, the operation is a no-op for storage, and details of the existing image are returned (Status 200).
         -   If new content, the image is saved into a dated subdirectory within the `storage_dir` (e.g., `storage_dir/uploads/YYYYMMDD/`).
         -   Filename collisions within the target directory are handled by appending a numeric suffix (e.g., `filename_1.jpg`).
-        -   A thumbnail is generated and stored in the `.thumbnails` directory, named by the image's SHA256 hash.
+        -   A thumbnail is generated and stored in the `.thumbnails` directory under a subfolder named after the first two characters of the SHA256 hash (e.g., `.thumbnails/ab/<sha>.png`).
         -   The media cache is updated with metadata for the new image.
     -   **Success Response (201 Created)**:
         ```json
@@ -82,7 +82,7 @@ Example response:
           "sha256": "actual_sha256_hash_of_image",
           "filename": "stored_filename.jpg", // Actual filename on disk (possibly suffixed)
           "file_path": "uploads/YYYYMMDD/stored_filename.jpg", // Relative to storage_dir
-          "thumbnail_file": "actual_sha256_hash_of_image.png"
+          "thumbnail_file": "ab/actual_sha256_hash_of_image.png"
         }
         ```
     -   **Success Response (200 OK - Content Exists)**:
