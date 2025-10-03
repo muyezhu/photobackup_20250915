@@ -141,6 +141,8 @@ def init_db(storage_dir: str) -> None:
             """)
             cursor.execute("CREATE INDEX IF NOT EXISTS idx_file_path ON media_files (file_path)")
             cursor.execute("CREATE INDEX IF NOT EXISTS idx_last_modified ON media_files (last_modified)")
+            cursor.execute("CREATE INDEX IF NOT EXISTS idx_city_lower ON media_files (LOWER(city))")
+            cursor.execute("CREATE INDEX IF NOT EXISTS idx_country_lower ON media_files (LOWER(country))")
             logging.info(f"Database initialized and media_files table ensured at {db_path}")
     except sqlite3.Error as e:
         logging.error(f"Error initializing database at {db_path}: {e}")
@@ -500,8 +502,8 @@ def get_media_files_by_location(db_path: str, city: str, country: Optional[str] 
 
     Args:
         db_path: The path to the database file.
-        city: The city to filter by.
-        country: The country to filter by (optional).
+        city: The city to filter by (case-insensitive).
+        country: The country to filter by (optional, case-insensitive).
 
     Returns:
         A dictionary of media files matching the location.
@@ -511,9 +513,9 @@ def get_media_files_by_location(db_path: str, city: str, country: Optional[str] 
     try:
         cursor = conn.cursor()
         if country:
-            cursor.execute("SELECT * FROM media_files WHERE city = ? AND country = ?", (city, country))
+            cursor.execute("SELECT * FROM media_files WHERE LOWER(city) = LOWER(?) AND LOWER(country) = LOWER(?)", (city, country))
         else:
-            cursor.execute("SELECT * FROM media_files WHERE city = ?", (city,))
+            cursor.execute("SELECT * FROM media_files WHERE LOWER(city) = LOWER(?)", (city,))
         for row in cursor.fetchall():
             media_dict[row['sha256_hex']] = dict(row)
         return media_dict

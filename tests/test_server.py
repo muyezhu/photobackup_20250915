@@ -250,6 +250,42 @@ class TestServerFlaskWithDB(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(len(response.json), 0)
 
+    def test_list_media_by_location_case_insensitive(self):
+        # Update a record to have a location
+        db_utils.update_media_file_fields(self.db_path, self.vid1_sha256, {'city': 'Los Angeles', 'country': 'USA'})
+
+        # Test case-insensitive city search
+        response_exact = self.client.get('/list/location/Los Angeles')
+        response_lower = self.client.get('/list/location/los angeles')
+        response_upper = self.client.get('/list/location/LOS ANGELES')
+        
+        self.assertEqual(response_exact.status_code, 200)
+        self.assertEqual(response_lower.status_code, 200)
+        self.assertEqual(response_upper.status_code, 200)
+        
+        self.assertEqual(len(response_exact.json), 1)
+        self.assertEqual(len(response_lower.json), 1)
+        self.assertEqual(len(response_upper.json), 1)
+        
+        self.assertEqual(response_exact.json, response_lower.json)
+        self.assertEqual(response_exact.json, response_upper.json)
+
+        # Test case-insensitive city and country search
+        response_exact = self.client.get('/list/location/Los Angeles/USA')
+        response_lower = self.client.get('/list/location/los angeles/usa')
+        response_mixed = self.client.get('/list/location/LOS ANGELES/Usa')
+        
+        self.assertEqual(response_exact.status_code, 200)
+        self.assertEqual(response_lower.status_code, 200)
+        self.assertEqual(response_mixed.status_code, 200)
+        
+        self.assertEqual(len(response_exact.json), 1)
+        self.assertEqual(len(response_lower.json), 1)
+        self.assertEqual(len(response_mixed.json), 1)
+        
+        self.assertEqual(response_exact.json, response_lower.json)
+        self.assertEqual(response_exact.json, response_mixed.json)
+
     def test_get_image_by_sha256_endpoint_success(self):
         response = self.client.get(f'/image/sha256/{self.img1_sha256}')
         self.assertEqual(response.status_code, 200)

@@ -100,5 +100,33 @@ class TestDataFiltering(unittest.TestCase):
         results = db_utils.get_media_files_by_location(self.db_path, 'Paris')
         self.assertEqual(len(results), 0)
 
+    def test_get_media_files_by_location_case_insensitive(self):
+        # Test case insensitive city search
+        results_lower = db_utils.get_media_files_by_location(self.db_path, 'new york')
+        results_upper = db_utils.get_media_files_by_location(self.db_path, 'NEW YORK')
+        results_mixed = db_utils.get_media_files_by_location(self.db_path, 'nEw YoRk')
+        
+        self.assertEqual(len(results_lower), 2)
+        self.assertEqual(len(results_upper), 2)
+        self.assertEqual(len(results_mixed), 2)
+        self.assertEqual(results_lower, results_upper)
+        self.assertEqual(results_lower, results_mixed)
+        
+        # Test case insensitive country search
+        results_lower = db_utils.get_media_files_by_location(self.db_path, 'London', 'uk')
+        results_upper = db_utils.get_media_files_by_location(self.db_path, 'LONDON', 'UK')
+        results_mixed = db_utils.get_media_files_by_location(self.db_path, 'lOnDoN', 'Uk')
+        
+        self.assertEqual(len(results_lower), 1)
+        self.assertEqual(len(results_upper), 1)
+        self.assertEqual(len(results_mixed), 1)
+        self.assertEqual(results_lower, results_upper)
+        self.assertEqual(results_lower, results_mixed)
+        
+        # Test case insensitive with city and country
+        results = db_utils.get_media_files_by_location(self.db_path, 'los angeles', 'usa')
+        self.assertEqual(len(results), 1)
+        self.assertIn('hash2', results)
+
 if __name__ == '__main__':
     unittest.main()
