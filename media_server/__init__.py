@@ -1,1 +1,5 @@
-# This file makes Python treat the `media_server` directory as a package.
+"""Media server package."""
+
+from .geo_locator import GeoLocator, LocationEntry
+
+__all__ = ["GeoLocator", "LocationEntry"]
