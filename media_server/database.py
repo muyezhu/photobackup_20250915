@@ -1,7 +1,8 @@
 import sqlite3
 import os
 import threading
-from typing import Dict, Optional, List, Any, Tuple
+from datetime import datetime, date, time, timezone, timedelta
+from typing import Dict, Optional, List, Any, Tuple, Iterable
 from absl import logging
 
 DATABASE_NAME = "media_cache.sqlite3"
@@ -244,17 +245,117 @@ def get_all_media_files(db_path: str) -> Dict[str, Dict[str, Any]]:
     Returns:
         A dictionary mapping SHA256 hashes to media file metadata dictionaries.
     """
+    return _fetch_media_files(
+        db_path,
+        "SELECT * FROM media_files ORDER BY original_creation_date DESC, filename ASC",
+        (),
+    )
+
+def _fetch_media_files(db_path: str, query: str, params: Iterable[Any]) -> Dict[str, Dict[str, Any]]:
+    """Helper that executes a query and returns rows mapped by SHA256."""
     conn = get_db_connection(db_path)
-    media_dict = {}
+    media_dict: Dict[str, Dict[str, Any]] = {}
     try:
         cursor = conn.cursor()
-        cursor.execute("SELECT * FROM media_files ORDER BY original_creation_date DESC, filename ASC")
+        cursor.execute(query, tuple(params))
         for row in cursor.fetchall():
             media_dict[row['sha256_hex']] = dict(row)
         return media_dict
     except sqlite3.Error as e:
-        logging.error(f"Database error retrieving all media files: {e}")
+        logging.error(f"Database error retrieving media files with query '{query}': {e}")
         return {}
+
+def _normalize_to_date(date_value: Any, parameter_name: str) -> date:
+    """Normalize various input types to a ``datetime.date`` instance."""
+    if isinstance(date_value, datetime):
+        return date_value.date()
+    if isinstance(date_value, date):
+        return date_value
+    if isinstance(date_value, str):
+        try:
+            return datetime.fromisoformat(date_value).date()
+        except ValueError as exc:
+            raise ValueError(f"Invalid ISO date string for {parameter_name}: {date_value}") from exc
+    raise TypeError(f"Unsupported type for {parameter_name}: {type(date_value)!r}")
+
+def _date_range_to_timestamps(start_date: date, end_date: date) -> Tuple[float, float]:
+    if end_date < start_date:
+        raise ValueError("end_date must be on or after start_date")
+    start_dt = datetime.combine(start_date, time.min, tzinfo=timezone.utc)
+    end_dt = datetime.combine(end_date, time.min, tzinfo=timezone.utc) + timedelta(days=1)
+    return start_dt.timestamp(), end_dt.timestamp()
+
+def get_media_files_by_date(db_path: str, target_date: Any) -> Dict[str, Dict[str, Any]]:
+    """Return media files whose ``original_creation_date`` falls on ``target_date``."""
+    normalized_date = _normalize_to_date(target_date, "target_date")
+    start_ts, end_ts = _date_range_to_timestamps(normalized_date, normalized_date)
+    query = (
+        "SELECT * FROM media_files "
+        "WHERE original_creation_date IS NOT NULL "
+        "AND original_creation_date >= ? AND original_creation_date < ? "
+        "ORDER BY original_creation_date DESC, filename ASC"
+    )
+    return _fetch_media_files(db_path, query, (start_ts, end_ts))
+
+def get_media_files_by_date_range(db_path: str, start_date: Any, end_date: Any) -> Dict[str, Dict[str, Any]]:
+    """Return media files between ``start_date`` and ``end_date`` inclusive."""
+    normalized_start = _normalize_to_date(start_date, "start_date")
+    normalized_end = _normalize_to_date(end_date, "end_date")
+    start_ts, end_ts = _date_range_to_timestamps(normalized_start, normalized_end)
+    query = (
+        "SELECT * FROM media_files "
+        "WHERE original_creation_date IS NOT NULL "
+        "AND original_creation_date >= ? AND original_creation_date < ? "
+        "ORDER BY original_creation_date DESC, filename ASC"
+    )
+    return _fetch_media_files(db_path, query, (start_ts, end_ts))
+
+def get_media_files_by_location(
+    db_path: str,
+    *,
+    city: Optional[str] = None,
+    country: Optional[str] = None,
+    latitude_range: Optional[Tuple[float, float]] = None,
+    longitude_range: Optional[Tuple[float, float]] = None,
+) -> Dict[str, Dict[str, Any]]:
+    """Return media files filtered by geographic information."""
+    if not any([city, country, latitude_range, longitude_range]):
+        raise ValueError("At least one location filter must be provided.")
+
+    query_parts = [
+        "SELECT * FROM media_files WHERE 1=1",
+    ]
+    params: List[Any] = []
+
+    if city is not None:
+        query_parts.append("AND city IS NOT NULL AND LOWER(city) = LOWER(?)")
+        params.append(city)
+
+    if country is not None:
+        query_parts.append("AND country IS NOT NULL AND LOWER(country) = LOWER(?)")
+        params.append(country)
+
+    if latitude_range is not None:
+        if len(latitude_range) != 2:
+            raise ValueError("latitude_range must contain exactly two values (min, max).")
+        lat_min, lat_max = latitude_range
+        if lat_min > lat_max:
+            raise ValueError("latitude_range minimum cannot be greater than maximum.")
+        query_parts.append("AND latitude IS NOT NULL AND latitude BETWEEN ? AND ?")
+        params.extend([lat_min, lat_max])
+
+    if longitude_range is not None:
+        if len(longitude_range) != 2:
+            raise ValueError("longitude_range must contain exactly two values (min, max).")
+        lon_min, lon_max = longitude_range
+        if lon_min > lon_max:
+            raise ValueError("longitude_range minimum cannot be greater than maximum.")
+        query_parts.append("AND longitude IS NOT NULL AND longitude BETWEEN ? AND ?")
+        params.extend([lon_min, lon_max])
+
+    query_parts.append("ORDER BY original_creation_date DESC, filename ASC")
+    query = " ".join(query_parts)
+    return _fetch_media_files(db_path, query, params)
 
 def get_all_file_paths_and_last_modified(db_path: str) -> Dict[str, float]:
     """
