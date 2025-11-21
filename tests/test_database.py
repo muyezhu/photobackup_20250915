@@ -100,5 +100,22 @@ class TestDataFiltering(unittest.TestCase):
         results = db_utils.get_media_files_by_location(self.db_path, 'Paris')
         self.assertEqual(len(results), 0)
 
+    def test_get_media_files_by_location_case_insensitive(self):
+        # Test for a city with different case
+        results = db_utils.get_media_files_by_location(self.db_path, 'new york')
+        self.assertEqual(len(results), 2)
+        self.assertIn('hash1', results)
+        self.assertIn('hash3', results)
+
+        # Test for a city with different case and country
+        results = db_utils.get_media_files_by_location(self.db_path, 'london', 'uk')
+        self.assertEqual(len(results), 1)
+        self.assertIn('hash4', results)
+
+        # Test for mixed case
+        results = db_utils.get_media_files_by_location(self.db_path, 'LoNdOn', 'Uk')
+        self.assertEqual(len(results), 1)
+        self.assertIn('hash4', results)
+
 if __name__ == '__main__':
     unittest.main()
