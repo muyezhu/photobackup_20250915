@@ -552,6 +552,46 @@ class TestImageEndpoints(unittest.TestCase):
         self.assertEqual(get_response.data, img_content_bytes)
         self.assertIn('image/jpeg', get_response.content_type.lower())
 
+    def test_get_image_by_sha256_endpoint_success(self):
+        """Test retrieving an image via the /image/sha256/<sha> endpoint."""
+        image_name = "retrievable_via_sha256_endpoint.jpg"
+        img_data, img_content_bytes, img_sha256 = self._create_dummy_image_bytes(text_content="retrievable_content_sha256", format="JPEG")
+
+        # Upload the image first
+        put_response = self.client.put(
+            f'/image/{image_name}',
+            data={'file': (img_data, image_name)},
+            content_type='multipart/form-data'
+        )
+        self.assertEqual(put_response.status_code, 201)
+
+        # Now try to GET it using the new endpoint
+        get_response = self.client.get(f'/image/sha256/{img_sha256}')
+        self.assertEqual(get_response.status_code, 200)
+        self.assertEqual(get_response.data, img_content_bytes)
+        self.assertIn('image/jpeg', get_response.content_type.lower())
+
+
+    def test_get_image_by_sha256_endpoint_failure(self):
+        """Test the security of the /image/sha256/<sha> endpoint."""
+        image_name = "retrievable_via_sha256_endpoint.jpg"
+        img_data, img_content_bytes, img_sha256 = self._create_dummy_image_bytes(text_content="retrievable_content_sha256", format="JPEG")
+
+        # Upload the image first
+        put_response = self.client.put(
+            f'/image/{image_name}',
+            data={'file': (img_data, image_name)},
+            content_type='multipart/form-data'
+        )
+        self.assertEqual(put_response.status_code, 201)
+
+        # Now try to GET other stuff that should not work
+        get_response = self.client.get(f'/image/sha256/NotHexadecimal')
+        self.assertFalse(get_response.status_code // 100 == 2)
+
+        get_response = self.client.get(f'/image/sha256/{'67'*32}')
+        self.assertFalse(get_response.status_code // 100 == 2)
+
     def test_get_image_unknown_sha(self):
         response = self.client.get('/image/' + 'a'*64) # Valid format, unknown SHA
         self.assertEqual(response.status_code, 404)

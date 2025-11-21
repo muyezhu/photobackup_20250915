@@ -212,6 +212,7 @@ def put_image(filename):
         }), 201
 
 @app.route('/image/<string:sha256_hex>', methods=['GET'])
+@app.route('/image/sha256/<string:sha256_hex>', methods=['GET'])
 def get_image(sha256_hex):
     """Serves an image based on its SHA256 hash."""
     if not (len(sha256_hex) == 64 and all(c in '0123456789abcdefABCDEF' for c in sha256_hex)):
