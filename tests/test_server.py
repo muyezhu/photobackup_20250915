@@ -157,7 +157,7 @@ class TestServerFlaskIntegration(unittest.TestCase):
         """Test successfully retrieving an existing thumbnail."""
         self.assertIsNotNone(self.img1_sha256, "Test setup error: img1_sha256 not set.")
         # Ensure the thumbnail file actually exists where it should be
-        thumb_path = os.path.join(flask_app.config['THUMBNAIL_DIR'], f"{self.img1_sha256}{media_scanner.THUMBNAIL_EXTENSION}")
+        thumb_path = os.path.join(flask_app.config['THUMBNAIL_DIR'], self.img1_sha256[:2], f"{self.img1_sha256}{media_scanner.THUMBNAIL_EXTENSION}")
         self.assertTrue(os.path.exists(thumb_path), f"Thumbnail file {thumb_path} does not exist. Scan/generation issue?")
 
         response = self.client.get(f'/thumbnail/{self.img1_sha256}')
@@ -453,7 +453,7 @@ class TestImageEndpoints(unittest.TestCase):
             self.assertIsNotNone(cache_entry['thumbnail_file'])
 
         # Verify thumbnail generated
-        expected_thumbnail_path = os.path.join(flask_app.config['THUMBNAIL_DIR'], f"{img_sha256}.png")
+        expected_thumbnail_path = os.path.join(flask_app.config['THUMBNAIL_DIR'], img_sha256[:2], f"{img_sha256}.png")
         self.assertTrue(os.path.exists(expected_thumbnail_path))
 
     def test_put_image_filename_collision(self):

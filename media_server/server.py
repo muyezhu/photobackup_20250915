@@ -349,11 +349,27 @@ def get_thumbnail(sha256_hex):
     # Import Werkzeug's NotFound exception
     from werkzeug.exceptions import NotFound
 
+    # Get the subdirectory based on first two characters of SHA256
+    subdir = sha256_hex[:2].lower()
+    thumbnail_subdir_path = os.path.join(thumbnail_dir_abs_path, subdir)
+    
+    # First check if the subdirectory exists
+    if os.path.isdir(thumbnail_subdir_path):
+        try:
+            logging.info(f"Attempting to serve thumbnail: {thumbnail_filename} from {thumbnail_subdir_path}")
+            return send_from_directory(thumbnail_subdir_path, thumbnail_filename, mimetype='image/png')
+        except NotFound:
+            logging.info(f"Thumbnail not found in subdirectory: {thumbnail_filename} in {thumbnail_subdir_path}")
+        except Exception as e:
+            logging.error(f"Error serving thumbnail from subdirectory {thumbnail_filename}: {e}", exc_info=True)
+    
+    # Fallback: Try to serve from root thumbnail directory (for backward compatibility)
+
     try:
-        logging.info(f"Attempting to serve thumbnail: {thumbnail_filename} from {thumbnail_dir_abs_path}")
+        logging.info(f"Attempting to serve thumbnail from root: {thumbnail_filename} from {thumbnail_dir_abs_path}")
         return send_from_directory(thumbnail_dir_abs_path, thumbnail_filename, mimetype='image/png')
-    except NotFound: # Specifically catch Werkzeug's NotFound
-        logging.info(f"Thumbnail not found via send_from_directory: {thumbnail_filename} in {thumbnail_dir_abs_path}")
+    except NotFound:
+        logging.info(f"Thumbnail not found: {thumbnail_filename}")
         abort(404, description="Thumbnail not found.")
     except Exception as e: # Catch any other unexpected errors
         logging.error(f"Unexpected error serving thumbnail {thumbnail_filename}: {e}", exc_info=True)
