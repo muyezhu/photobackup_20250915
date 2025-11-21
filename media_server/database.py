@@ -424,6 +424,91 @@ def update_media_file_fields(db_path: str, sha256_hex: str, fields_to_update: Di
         logging.error(f"Database error updating fields for SHA {sha256_hex}: {e}")
         return False
 
+def get_media_files_by_date(db_path: str, date: float) -> List[Dict[str, Any]]:
+    """
+    Retrieves media files created on a specific date.
+
+    Args:
+        db_path: The path to the database file.
+        date: The date as a Unix timestamp.
+
+    Returns:
+        A list of dictionaries, each representing a media file.
+    """
+    conn = get_db_connection(db_path)
+    # Convert the single timestamp to a date range for that day
+    start_of_day = int(date) - (int(date) % 86400)
+    end_of_day = start_of_day + 86399
+
+    try:
+        cursor = conn.cursor()
+        cursor.execute("""
+            SELECT * FROM media_files
+            WHERE original_creation_date >= ? AND original_creation_date <= ?
+            ORDER BY original_creation_date DESC
+        """, (start_of_day, end_of_day))
+        return [dict(row) for row in cursor.fetchall()]
+    except sqlite3.Error as e:
+        logging.error(f"Database error retrieving media files by date {date}: {e}")
+        return []
+
+def get_media_files_by_date_range(db_path: str, start_date: float, end_date: float) -> List[Dict[str, Any]]:
+    """
+    Retrieves media files within a specific date range.
+
+    Args:
+        db_path: The path to the database file.
+        start_date: The start of the date range as a Unix timestamp.
+        end_date: The end of the date range as a Unix timestamp.
+
+    Returns:
+        A list of dictionaries, each representing a media file.
+    """
+    conn = get_db_connection(db_path)
+    try:
+        cursor = conn.cursor()
+        cursor.execute("""
+            SELECT * FROM media_files
+            WHERE original_creation_date >= ? AND original_creation_date <= ?
+            ORDER BY original_creation_date DESC
+        """, (start_date, end_date))
+        return [dict(row) for row in cursor.fetchall()]
+    except sqlite3.Error as e:
+        logging.error(f"Database error retrieving media files by date range {start_date}-{end_date}: {e}")
+        return []
+
+def get_media_files_by_location(db_path: str, city: str, country: Optional[str] = None) -> List[Dict[str, Any]]:
+    """
+    Retrieves media files from a specific location.
+
+    Args:
+        db_path: The path to the database file.
+        city: The city to filter by.
+        country: The country to filter by (optional).
+
+    Returns:
+        A list of dictionaries, each representing a media file.
+    """
+    conn = get_db_connection(db_path)
+    try:
+        cursor = conn.cursor()
+        if country:
+            cursor.execute("""
+                SELECT * FROM media_files
+                WHERE city = ? AND country = ?
+                ORDER BY original_creation_date DESC
+            """, (city, country))
+        else:
+            cursor.execute("""
+                SELECT * FROM media_files
+                WHERE city = ?
+                ORDER BY original_creation_date DESC
+            """, (city,))
+        return [dict(row) for row in cursor.fetchall()]
+    except sqlite3.Error as e:
+        logging.error(f"Database error retrieving media files by location {city}, {country}: {e}")
+        return []
+
 def get_all_shas_in_db(db_path: str) -> List[str]:
     """
     Retrieves a list of all SHA256 hashes stored in the database.
